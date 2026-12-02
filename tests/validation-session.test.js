@@ -1802,6 +1802,211 @@ describe('capability transport and storage hardening', () => {
   });
 });
 
+describe('activity-bounded heartbeats and shared-daemon detection', () => {
+  test('heartbeatStop marks sessionLiveness stale immediately without waiting for worker exit', () => {
+    const helper = require(HELPER);
+    const repo = fixture();
+    try {
+      const created = helper.openValidationSession(identity(repo));
+      const processIdentity = require(path.resolve(__dirname, '..', 'lib', 'process-identity.js'));
+      const anchor = {
+        pid: process.pid,
+        processStart: processIdentity.processStartIdentity(process.pid),
+        origin: 'ancestry',
+      };
+      const registered = helper.heartbeatRegister(created.runDir, created.ownerToken, anchor);
+      assert.strictEqual(helper.sessionLiveness(registered), 'live');
+
+      const stopped = helper.heartbeatStop(created.runDir, created.ownerToken, 'take-over');
+      assert.strictEqual(stopped.owner.heartbeat.stopped, true);
+      assert.strictEqual(stopped.owner.heartbeat.stopReason, 'take-over');
+      // Even though worker pid === process.pid is still running, an explicit
+      // authenticated stop flips liveness to stale immediately.
+      assert.strictEqual(helper.sessionLiveness(stopped), 'stale');
+
+      const reclaimed = helper.openValidationSession(identity(repo));
+      assert.strictEqual(reclaimed.status, 'reclaimed');
+      assert.strictEqual(reclaimed.state.owner.epoch, created.state.owner.epoch + 1);
+    } finally {
+      fs.rmSync(repo.root, { recursive: true, force: true });
+    }
+  });
+
+  test('loop ticks refresh lastBeat only; orchestrator transitions refresh lastActivityAt', () => {
+    const helper = require(HELPER);
+    const repo = fixture();
+    try {
+      const created = helper.openValidationSession(identity(repo));
+      const stateFile = path.join(created.runDir, '.validation-session.json');
+      const registered = helper.heartbeatRegister(created.runDir, created.ownerToken, null);
+      const initialActivity = registered.owner.heartbeat.lastActivityAt;
+      assert.ok(initialActivity, 'register must record lastActivityAt');
+
+      // Backdate lastActivityAt slightly (still well inside idle ceiling).
+      const earlier = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+      const seeded = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+      seeded.owner.heartbeat.lastActivityAt = earlier;
+      write(stateFile, JSON.stringify(seeded));
+
+      // Autonomous loop beat (touchActivity: false) leaves lastActivityAt untouched.
+      const loopBeat = helper.heartbeatBeat(created.runDir, created.ownerToken, { touchActivity: false });
+      assert.strictEqual(loopBeat.owner.heartbeat.lastActivityAt, earlier);
+      assert.notStrictEqual(loopBeat.owner.heartbeat.lastBeat, earlier);
+
+      // A real orchestrator checkpoint refreshes lastActivityAt.
+      const coordinatorFile = path.join(created.runDir, 'coordinator-iter1.json');
+      write(coordinatorFile, JSON.stringify(coordinatorState()));
+      const checkpointed = helper.checkpointValidationSession(created.runDir, {
+        ownerToken: created.ownerToken,
+        expectedStage: 'initial-audit-pending',
+        nextStage: 'review-batch-complete',
+        iteration: 1,
+        coordinatorFile,
+      });
+      assert.notStrictEqual(checkpointed.owner.heartbeat.lastActivityAt, earlier);
+
+      // Explicit heartbeat-beat (touchActivity default true) also refreshes lastActivityAt.
+      const seeded2 = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+      seeded2.owner.heartbeat.lastActivityAt = earlier;
+      write(stateFile, JSON.stringify(seeded2));
+      const explicitBeat = helper.heartbeatBeat(created.runDir, created.ownerToken);
+      assert.notStrictEqual(explicitBeat.owner.heartbeat.lastActivityAt, earlier);
+    } finally {
+      fs.rmSync(repo.root, { recursive: true, force: true });
+    }
+  });
+
+  test('an idle heartbeat worker self-stops with idle-timeout and turns reclaimable', () => {
+    const helper = require(HELPER);
+    const repo = fixture();
+    const prevIdle = process.env.GROUNDWORK_VALIDATION_IDLE_MS;
+    process.env.GROUNDWORK_VALIDATION_IDLE_MS = '350';
+    const stdoutFile = path.join(os.tmpdir(), `gw-idle-stdout-${process.pid}-${Date.now()}.log`);
+    const capFile = path.join(os.tmpdir(), `gw-idle-cap-${process.pid}-${Date.now()}`);
+    try {
+      const created = helper.openValidationSession(identity(repo));
+      fs.writeFileSync(capFile, `${created.ownerToken}\n`, { mode: 0o600 });
+      const capFd = fs.openSync(capFile, 'r');
+      const outFd = fs.openSync(stdoutFile, 'w');
+      let worker;
+      try {
+        worker = spawn(process.execPath, [
+          HELPER, 'heartbeat-loop', '--run-dir', created.runDir,
+        ], {
+          env: {
+            ...process.env,
+            GROUNDWORK_VALIDATION_BEAT_MS: '80',
+            GROUNDWORK_VALIDATION_IDLE_MS: '350',
+          },
+          stdio: [capFd, outFd, 'inherit'],
+        });
+      } finally {
+        fs.closeSync(capFd);
+        fs.closeSync(outFd);
+      }
+      try {
+        waitFor(() => {
+          const beat = heartbeatState(created.runDir);
+          return beat.stopped && beat.stopReason === 'idle-timeout';
+        }, 15000, 'idle-timeout self-stop');
+        waitFor(() => !processAlive(worker.pid), 15000, 'worker exit after idle-timeout');
+
+        const stdout = fs.readFileSync(stdoutFile, 'utf8');
+        const lines = stdout.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+        assert.ok(lines.some((entry) => entry.status === 'heartbeat-stopped' && entry.reason === 'idle-timeout'),
+          `expected idle-timeout stop line in stdout: ${stdout}`);
+
+        const state = JSON.parse(fs.readFileSync(path.join(created.runDir, '.validation-session.json'), 'utf8'));
+        assert.strictEqual(helper.sessionLiveness(state), 'stale');
+        const reclaimed = helper.openValidationSession(identity(repo));
+        assert.strictEqual(reclaimed.status, 'reclaimed');
+      } finally {
+        killAndWait(worker);
+      }
+    } finally {
+      if (prevIdle === undefined) delete process.env.GROUNDWORK_VALIDATION_IDLE_MS;
+      else process.env.GROUNDWORK_VALIDATION_IDLE_MS = prevIdle;
+      fs.rmSync(stdoutFile, { force: true });
+      fs.rmSync(capFile, { force: true });
+      fs.rmSync(repo.root, { recursive: true, force: true });
+    }
+  });
+
+  test('heartbeatSharedDaemon and heartbeatSameSession distinguish daemons, same chat, and exclusive anchors', () => {
+    const helper = require(HELPER);
+    const processIdentity = require(path.resolve(__dirname, '..', 'lib', 'process-identity.js'));
+    const host = os.hostname();
+
+    assert.strictEqual(processIdentity.isSharedDaemonProcessName('zcode-cli'), true);
+    assert.strictEqual(processIdentity.isSharedDaemonProcessName('/Applications/ZCode.app/Contents/MacOS/ZCode'), true);
+    assert.strictEqual(processIdentity.isSharedDaemonProcessName('zcode-host-local-1'), true);
+    assert.strictEqual(processIdentity.isSharedDaemonProcessName('ZCode Helper'), true);
+    assert.strictEqual(processIdentity.isSharedDaemonProcessName('claude'), false);
+    assert.strictEqual(processIdentity.isSharedDaemonProcessName('codex'), false);
+    assert.strictEqual(processIdentity.isSharedDaemonProcessName('node'), false);
+
+    assert.strictEqual(
+      processIdentity.currentHarnessSessionId({ ZCODE_SESSION_ID: 'sess_z', CLAUDE_SESSION_ID: 'sess_c' }),
+      'sess_z'
+    );
+    assert.strictEqual(
+      processIdentity.currentHarnessSessionId({ GROUNDWORK_SESSION_ID: 'sess_g', ZCODE_SESSION_ID: 'sess_z' }),
+      'sess_g'
+    );
+    assert.strictEqual(processIdentity.currentHarnessSessionId({}), null);
+
+    // Signal 1: known shared-daemon processName recorded on ancestry anchor.
+    assert.strictEqual(helper.heartbeatSharedDaemon({
+      anchor: { pid: 999, processStart: 't1', origin: 'ancestry', host, processName: 'zcode-cli' },
+    }), true);
+    // Signal 1 fallback for legacy records without processName: live snapshot probe.
+    assert.strictEqual(helper.heartbeatSharedDaemon({
+      anchor: { pid: 999, processStart: 't1', origin: 'ancestry', host },
+    }, { ancestorSnapshot: () => ({ ppid: 1, name: 'zcode-cli' }) }), true);
+    // Signal 2: harness-agnostic proof — same ancestor identity, distinct session IDs.
+    assert.strictEqual(helper.heartbeatSharedDaemon({
+      sessionId: 'sess_A',
+      anchor: { pid: 999, processStart: 't1', origin: 'ancestry', host, processName: 'custom-ide-host' },
+    }, {
+      sessionId: 'sess_B',
+      callerAnchor: { pid: 999, processStart: 't1' },
+    }), true);
+    // Exclusive process: different ancestor pids, non-daemon name -> false.
+    assert.strictEqual(helper.heartbeatSharedDaemon({
+      sessionId: 'sess_A',
+      anchor: { pid: 999, processStart: 't1', origin: 'ancestry', host, processName: 'claude' },
+    }, {
+      sessionId: 'sess_B',
+      callerAnchor: { pid: 888, processStart: 't2' },
+    }), false);
+    // Runner ('env') and explicit ('flag') anchors are never shared daemons.
+    assert.strictEqual(helper.heartbeatSharedDaemon({
+      anchor: { pid: 999, processStart: 't1', origin: 'env', host, processName: 'zcode-cli' },
+    }), false);
+    assert.strictEqual(helper.heartbeatSharedDaemon({
+      anchor: { pid: 999, processStart: 't1', origin: 'flag', host, processName: 'zcode-cli' },
+    }), false);
+    // Foreign host is never classified as local shared daemon.
+    assert.strictEqual(helper.heartbeatSharedDaemon({
+      anchor: { pid: 999, processStart: 't1', origin: 'ancestry', host: 'other-host', processName: 'zcode-cli' },
+    }), false);
+
+    // Same-session detection on ancestry anchors.
+    assert.strictEqual(helper.heartbeatSameSession({
+      sessionId: 'sess_A',
+      anchor: { pid: 999, processStart: 't1', origin: 'ancestry', host, processName: 'claude' },
+    }, { sessionId: 'sess_A' }), true);
+    assert.strictEqual(helper.heartbeatSameSession({
+      sessionId: 'sess_A',
+      anchor: { pid: 999, processStart: 't1', origin: 'ancestry', host, processName: 'claude' },
+    }, { sessionId: 'sess_B' }), false);
+    assert.strictEqual(helper.heartbeatSameSession({
+      sessionId: 'sess_A',
+      anchor: { pid: 999, processStart: 't1', origin: 'env', host },
+    }, { sessionId: 'sess_A' }), false);
+  });
+});
+
 process.on('exit', () => {
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) process.exitCode = 1;

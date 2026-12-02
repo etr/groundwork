@@ -425,7 +425,7 @@ Task-executing and validation skills share these optional flags (each skill's Ar
 | Flag | Meaning |
 |------|---------|
 | `--project <name>` | Pin the monorepo project for this invocation instead of using the persisted selection |
-| `--take-over` | Resume an in-flight task past a possibly-live prior session without asking (the resume gate still refuses when the prior worker is provably alive) |
+| `--take-over` | Resume an in-flight task past a possibly-live prior session (including leaked heartbeats under shared host daemons or interrupted turns of the same chat) without asking; only an actively progressing exclusive worker still refuses |
 | `--on-unrelated-failure stop-and-ask\|expand-and-fix\|ignore-and-merge` | How validation handles gate failures confidently assessed unrelated to the active project. `stop-and-ask` (default) pauses for a decision; `expand-and-fix` has the validation fixer repair the unrelated failure; `ignore-and-merge` records waiver receipts and proceeds — `validate` returns `PASSED-WITH-WAIVERS`, and `finalize-task` merges such a tree only when it also receives `ignore-and-merge` |
 | `--noninteractive` | (`validate` only) Never prompt: when user input would be required, persist unexecuted findings and return `Validation INCOMPLETE` |
 

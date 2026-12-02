@@ -644,6 +644,195 @@ describe('check: resume_at classification', () => {
     }
   });
 
+  test('an idle-expired worker (fresh beat, stale lastActivityAt) is not a standdown', () => {
+    const root = tempRepo();
+    try {
+      initRepo(root);
+      const worktree = makeTaskWorktree(root);
+      const baseSha = git(root, 'rev-parse', 'HEAD');
+      const taskHead = git(worktree, 'rev-parse', 'HEAD');
+      const { spawn } = require('child_process');
+      const live = spawn('sleep', ['30'], { stdio: 'ignore', detached: true });
+      const { processStartIdentity } = require(path.join(PLUGIN_ROOT, 'lib', 'process-identity'));
+      const start = processStartIdentity(live.pid);
+      const nowIso = new Date().toISOString();
+      const oldActivity = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+      writeSessionRecord(root, {
+        baseHead: baseSha, startHead: taskHead, stage: 'fixer-result-ready',
+        heartbeat: {
+          registered: true, lastBeat: nowIso, lastActivityAt: oldActivity,
+          host: os.hostname(), pid: live.pid, processStart: start,
+          anchor: { pid: process.pid, host: os.hostname(), processStart: processStartIdentity(process.pid), origin: 'ancestry', processName: 'claude' },
+        },
+      });
+      const result = check(root);
+      assert.strictEqual(result.live_owner, 'none');
+      assert.strictEqual(result.live_owner_reason, 'heartbeat-idle');
+      assert.strictEqual(result.validation_session.heartbeat_idle_expired, true);
+      assert.strictEqual(result.resume_at, 'validate');
+      assert.ok(result.evidence.some((line) => line.includes('idle ceiling')));
+      process.kill(live.pid, 'SIGKILL');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('a shared-daemon-anchored worker is a soft standdown that --take-over resolves with stop-validation-heartbeat', () => {
+    const root = tempRepo();
+    const { spawn } = require('child_process');
+    const live = spawn('sleep', ['30'], { stdio: 'ignore', detached: true });
+    try {
+      initRepo(root);
+      const worktree = makeTaskWorktree(root);
+      const baseSha = git(root, 'rev-parse', 'HEAD');
+      const taskHead = git(worktree, 'rev-parse', 'HEAD');
+      const { processStartIdentity } = require(path.join(PLUGIN_ROOT, 'lib', 'process-identity'));
+      const start = processStartIdentity(live.pid);
+      const selfStart = processStartIdentity(process.pid);
+      const nowIso = new Date().toISOString();
+      const record = writeSessionRecord(root, {
+        baseHead: baseSha, startHead: taskHead, stage: 'fixer-result-ready',
+        heartbeat: {
+          registered: true, lastBeat: nowIso, lastActivityAt: nowIso,
+          host: os.hostname(), pid: live.pid, processStart: start,
+          anchor: { pid: process.pid, host: os.hostname(), processStart: selfStart, origin: 'ancestry', processName: 'zcode-cli' },
+        },
+      });
+      const capabilityFile = path.join(path.dirname(record.runDir), `manual-capability-${record.state.runId}.json`);
+      fs.mkdirSync(path.dirname(capabilityFile), { recursive: true });
+      fs.writeFileSync(capabilityFile, '0123456789abcdef0123456789abcdef0123456789abcdef01\n', { mode: 0o600 });
+
+      // Without --take-over: soft standdown (conflict), naming the shared daemon.
+      const withoutFlag = check(root);
+      assert.strictEqual(withoutFlag.live_owner, 'validation-heartbeat');
+      assert.strictEqual(withoutFlag.live_owner_reason, 'heartbeat-shared-daemon');
+      assert.strictEqual(withoutFlag.validation_session.heartbeat_shared_daemon, true);
+      assert.strictEqual(withoutFlag.resume_at, 'conflict');
+      assert.ok(withoutFlag.evidence.some((line) => line.includes('zcode-cli') && line.includes('--take-over')));
+
+      // With --take-over: resolves the soft standdown and prepends stop-validation-heartbeat.
+      const withFlag = check(root, { takeOver: true });
+      assert.strictEqual(withFlag.takeover, true);
+      assert.strictEqual(withFlag.live_owner_reason, 'heartbeat-shared-daemon');
+      assert.strictEqual(withFlag.resume_at, 'validate');
+      assert.strictEqual(withFlag.actions[0].action, 'stop-validation-heartbeat');
+      assert.deepStrictEqual(withFlag.actions[0].run, [
+        'stop-heartbeat', '--run-dir', fs.realpathSync(record.runDir), '--capability-file', fs.realpathSync(capabilityFile),
+      ]);
+
+      // Without a capability file on disk, --take-over refuses safely instead of letting open fail.
+      fs.unlinkSync(capabilityFile);
+      const noCap = check(root, { takeOver: true });
+      assert.strictEqual(noCap.resume_at, 'conflict');
+      assert.ok(noCap.evidence.some((line) => line.includes('no capability file remains')));
+    } finally {
+      try { process.kill(live.pid, 'SIGKILL'); } catch {}
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('same-session and dynamic shared-daemon detection via sessionContext', () => {
+    const root = tempRepo();
+    const { spawn } = require('child_process');
+    const live = spawn('sleep', ['30'], { stdio: 'ignore', detached: true });
+    try {
+      initRepo(root);
+      const worktree = makeTaskWorktree(root);
+      const baseSha = git(root, 'rev-parse', 'HEAD');
+      const taskHead = git(worktree, 'rev-parse', 'HEAD');
+      const { processStartIdentity } = require(path.join(PLUGIN_ROOT, 'lib', 'process-identity'));
+      const { createTaskResume } = require(LIB);
+      const start = processStartIdentity(live.pid);
+      const selfStart = processStartIdentity(process.pid);
+      const nowIso = new Date().toISOString();
+      const record = writeSessionRecord(root, {
+        baseHead: baseSha, startHead: taskHead, stage: 'review-batch-complete',
+        heartbeat: {
+          registered: true, lastBeat: nowIso, lastActivityAt: nowIso,
+          host: os.hostname(), pid: live.pid, processStart: start,
+          sessionId: 'sess_prior',
+          anchor: { pid: process.pid, host: os.hostname(), processStart: selfStart, origin: 'ancestry', processName: 'custom-ide-host' },
+        },
+      });
+      const capabilityFile = path.join(path.dirname(record.runDir), `manual-capability-${record.state.runId}.json`);
+      fs.mkdirSync(path.dirname(capabilityFile), { recursive: true });
+      fs.writeFileSync(capabilityFile, '0123456789abcdef0123456789abcdef0123456789abcdef01\n', { mode: 0o600 });
+
+      // Same ancestor identity + different sessionId -> dynamic shared-daemon proof.
+      const sharedResume = createTaskResume({
+        sessionContext: {
+          sessionId: 'sess_next',
+          callerAnchor: { pid: process.pid, processStart: selfStart },
+        },
+      });
+      const sharedResult = sharedResume.classifyTaskResume({
+        repoRoot: root, projectRoot: root, projectName: '', taskId: 'TASK-004', takeOver: true,
+      });
+      assert.strictEqual(sharedResult.live_owner_reason, 'heartbeat-shared-daemon');
+      assert.strictEqual(sharedResult.resume_at, 'validate');
+      assert.strictEqual(sharedResult.actions[0].action, 'stop-validation-heartbeat');
+
+      // Matching sessionId -> same-session soft standdown (overridable with --take-over).
+      const sameResume = createTaskResume({
+        sessionContext: {
+          sessionId: 'sess_prior',
+          callerAnchor: { pid: process.pid, processStart: selfStart },
+        },
+      });
+      const sameNoFlag = sameResume.classifyTaskResume({
+        repoRoot: root, projectRoot: root, projectName: '', taskId: 'TASK-004', takeOver: false,
+      });
+      assert.strictEqual(sameNoFlag.live_owner_reason, 'heartbeat-same-session');
+      assert.strictEqual(sameNoFlag.resume_at, 'conflict');
+
+      const sameWithFlag = sameResume.classifyTaskResume({
+        repoRoot: root, projectRoot: root, projectName: '', taskId: 'TASK-004', takeOver: true,
+      });
+      assert.strictEqual(sameWithFlag.live_owner_reason, 'heartbeat-same-session');
+      assert.strictEqual(sameWithFlag.resume_at, 'validate');
+      assert.strictEqual(sameWithFlag.actions[0].action, 'stop-validation-heartbeat');
+    } finally {
+      try { process.kill(live.pid, 'SIGKILL'); } catch {}
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('dirty worktree with an active validation session resumes at validate, not implement', () => {
+    const root = tempRepo();
+    try {
+      initRepo(root);
+      const worktree = makeTaskWorktree(root);
+      const planFile = writePlan(root, 'TASK-004');
+      recordPlan(root, planFile);
+      recordImplemented(root, worktree);
+      const baseSha = git(root, 'rev-parse', 'HEAD');
+
+      // Open a real validation session and move it to fixer-result-ready (stale),
+      // while leaving uncommitted fixer edits in the worktree.
+      const opened = spawnSync(process.execPath, [VALIDATION_SESSION_CLI, 'open',
+        '--repo-root', root, '--project-root', worktree, '--worktree', worktree,
+        '--task-id', 'TASK-004', '--branch', 'task/TASK-004', '--base-head', baseSha,
+        '--protocol-version', '1'], { cwd: root, encoding: 'utf8' });
+      assert.strictEqual(opened.status, 0, opened.stderr);
+      const openResult = JSON.parse(opened.stdout.trim().split('\n').pop());
+      const stateFile = path.join(openResult.run_dir, '.validation-session.json');
+      const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+      state.stage = 'fixer-result-ready';
+      state.owner.heartbeat.graceUntil = new Date(Date.now() - 60 * 1000).toISOString();
+      write(stateFile, JSON.stringify(state));
+
+      write(path.join(worktree, 'src', 'fixer-edit.txt'), 'uncommitted fixer round\n');
+
+      const result = check(root);
+      assert.strictEqual(result.resume_at, 'validate');
+      assert.deepStrictEqual(result.skip_phases, ['plan', 'implement']);
+      assert.strictEqual(result.resume_existing_worktree, false);
+      assert.ok(result.actions.some((a) => a.action === 'resume-validation-session'));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('recent-writer is reported from a fresh checkpoint mtime', () => {
     const root = tempRepo();
     try {
@@ -861,6 +1050,132 @@ describe('sweep', () => {
       assert.strictEqual(result.cleanable.length, 0);
       assert.strictEqual(result.needs_review.length, 1);
       assert.match(result.needs_review[0].reason, /orphaned validation worker/);
+      process.kill(live.pid, 'SIGKILL');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('a shared-daemon heartbeat stays in ignored_live while an idle-expired heartbeat moves to needs_review', () => {
+    const root = tempRepo();
+    const { spawn } = require('child_process');
+    const live = spawn('sleep', ['30'], { stdio: 'ignore', detached: true });
+    try {
+      initRepo(root);
+      const worktree = makeTaskWorktree(root);
+      const baseSha = git(root, 'rev-parse', 'HEAD');
+      const taskHead = git(worktree, 'rev-parse', 'HEAD');
+      const { processStartIdentity } = require(path.join(PLUGIN_ROOT, 'lib', 'process-identity'));
+      const start = processStartIdentity(live.pid);
+      const selfStart = processStartIdentity(process.pid);
+      const nowIso = new Date().toISOString();
+
+      // Shared daemon + fresh activity -> conservative ignored_live during sweep.
+      const record = writeSessionRecord(root, {
+        baseHead: baseSha, startHead: taskHead, stage: 'review-batch-complete',
+        heartbeat: {
+          registered: true, lastBeat: nowIso, lastActivityAt: nowIso,
+          host: os.hostname(), pid: live.pid, processStart: start,
+          anchor: { pid: process.pid, host: os.hostname(), processStart: selfStart, origin: 'ancestry', processName: 'zcode-cli' },
+        },
+      });
+      const sharedSweep = makeResume().sweepTaskWorktrees({ repoRoot: root, projectRoot: root, projectName: '' });
+      assert.strictEqual(sharedSweep.ignored_live.length, 1);
+      assert.match(sharedSweep.ignored_live[0].reason, /shared host daemon/);
+
+      // Idle-expired activity on the same session -> stops blocking sweep and surfaces in needs_review.
+      const stateFile = path.join(record.runDir, '.validation-session.json');
+      const aged = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+      aged.owner.heartbeat.lastActivityAt = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+      write(stateFile, JSON.stringify(aged));
+      const idleSweep = makeResume().sweepTaskWorktrees({ repoRoot: root, projectRoot: root, projectName: '' });
+      assert.strictEqual(idleSweep.ignored_live.length, 0);
+      assert.strictEqual(idleSweep.needs_review.length, 1);
+      assert.match(idleSweep.needs_review[0].reason, /idle validation worker/);
+    } finally {
+      try { process.kill(live.pid, 'SIGKILL'); } catch {}
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('stop-heartbeat CLI and end-to-end takeover', () => {
+  test('parseArgs validates stop-heartbeat flags', () => {
+    const { parseArgs } = require(LIB);
+    const parsed = parseArgs(['stop-heartbeat', '--run-dir', '/tmp/run', '--capability-file', '/tmp/cap']);
+    assert.strictEqual(parsed.command, 'stop-heartbeat');
+    assert.strictEqual(parsed.runDir, '/tmp/run');
+    assert.strictEqual(parsed.capabilityFile, '/tmp/cap');
+    assert.throws(() => parseArgs(['stop-heartbeat', 'TASK-004', '--run-dir', '/tmp/run', '--capability-file', '/tmp/cap']), /no positional/);
+    assert.throws(() => parseArgs(['stop-heartbeat', '--run-dir', '/tmp/run']), /requires --run-dir and --capability-file/);
+  });
+
+  test('stop-heartbeat stops a live shared-daemon worker and allows immediate open reclaim', () => {
+    const root = tempRepo();
+    try {
+      initRepo(root);
+      const worktree = makeTaskWorktree(root);
+      const planFile = writePlan(root, 'TASK-004');
+      recordPlan(root, planFile);
+      recordImplemented(root, worktree);
+      const baseSha = git(root, 'rev-parse', 'HEAD');
+
+      // Real open persists manual-capability-<runId>.json.
+      const opened = spawnSync(process.execPath, [VALIDATION_SESSION_CLI, 'open',
+        '--repo-root', root, '--project-root', worktree, '--worktree', worktree,
+        '--task-id', 'TASK-004', '--branch', 'task/TASK-004', '--base-head', baseSha,
+        '--protocol-version', '1'], { cwd: root, encoding: 'utf8' });
+      assert.strictEqual(opened.status, 0, opened.stderr);
+      const openResult = JSON.parse(opened.stdout.trim().split('\n').pop());
+      const rawToken = fs.readFileSync(openResult.capability_file, 'utf8').trim();
+
+      // Simulate a live shared-daemon heartbeat registered on this host.
+      const { spawn } = require('child_process');
+      const live = spawn('sleep', ['30'], { stdio: 'ignore', detached: true });
+      const { processStartIdentity } = require(path.join(PLUGIN_ROOT, 'lib', 'process-identity'));
+      const start = processStartIdentity(live.pid);
+      const selfStart = processStartIdentity(process.pid);
+      const nowIso = new Date().toISOString();
+      const stateFile = path.join(openResult.run_dir, '.validation-session.json');
+      const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+      state.owner.heartbeat = {
+        ...state.owner.heartbeat,
+        registered: true,
+        pid: live.pid,
+        host: os.hostname(),
+        processStart: start,
+        lastBeat: nowIso,
+        lastActivityAt: nowIso,
+        stopped: false,
+        anchor: { pid: process.pid, host: os.hostname(), processStart: selfStart, origin: 'ancestry', processName: 'zcode-cli' },
+      };
+      write(stateFile, JSON.stringify(state));
+
+      // check --take-over emits stop-validation-heartbeat.
+      const gate = check(root, { takeOver: true });
+      assert.strictEqual(gate.resume_at, 'validate');
+      assert.strictEqual(gate.actions[0].action, 'stop-validation-heartbeat');
+
+      // Run the emitted stop-heartbeat command verbatim via task-resume.js CLI.
+      const stopped = spawnSync(process.execPath, [
+        path.join(PLUGIN_ROOT, 'lib', 'task-resume.js'),
+        ...gate.actions[0].run,
+      ], { cwd: root, encoding: 'utf8' });
+      assert.strictEqual(stopped.status, 0, stopped.stderr);
+      assert.ok(!stopped.stdout.includes(rawToken), 'stop-heartbeat leaked bearer capability');
+      const stopResult = JSON.parse(stopped.stdout.trim());
+      assert.strictEqual(stopResult.status, 'heartbeat-stopped');
+      assert.strictEqual(stopResult.stop_reason, 'take-over');
+
+      // Immediately after stop-heartbeat (even while the dummy sleep process is
+      // still alive), validation-session.js open reclaims without waiting!
+      const reclaimed = spawnSync(process.execPath, [VALIDATION_SESSION_CLI, 'open',
+        '--repo-root', root, '--project-root', worktree, '--worktree', worktree,
+        '--task-id', 'TASK-004', '--branch', 'task/TASK-004', '--base-head', baseSha,
+        '--protocol-version', '1'], { cwd: root, encoding: 'utf8' });
+      assert.strictEqual(reclaimed.status, 0, reclaimed.stderr);
+      const reclaimResult = JSON.parse(reclaimed.stdout.trim().split('\n').pop());
+      assert.strictEqual(reclaimResult.status, 'reclaimed');
       process.kill(live.pid, 'SIGKILL');
     } finally {
       fs.rmSync(root, { recursive: true, force: true });

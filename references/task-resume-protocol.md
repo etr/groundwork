@@ -59,15 +59,17 @@ solve autonomously.
 
 - `heartbeat-worker-alive` — a registered validation heartbeat whose worker
   identity (pid + process start on this host) **probes as a running
-  process** and whose owner anchor (when recorded) also probes live. A
-  session is genuinely working this task right now. Do not touch the
+  process**, whose owner anchor (when recorded) is an **exclusive** live
+  process (e.g. a dedicated CLI or runner process, not a shared multi-session
+  host daemon), and whose orchestrator activity is inside the idle ceiling.
+  A session is genuinely working this task right now. Do not touch the
   worktree; report and stop. This is a **hard standdown** — even
-  `--take-over` cannot override a provably-live process; stop or kill that
-  session first. When the evidence names a persisted capability file
-  (`manual-capability-<run_id>.json` beside the run directory, or
-  `runner-capability.json`), `heartbeat-stop --capability-file` stops a
-  crashed session's worker directly and the next `open` reclaims — no
-  staleness wait, no kill needed.
+  `--take-over` cannot override an actively progressing exclusive process;
+  stop or kill that session first. When the evidence names a persisted
+  capability file (`manual-capability-<run_id>.json` beside the run
+  directory, or `runner-capability.json`), `heartbeat-stop --capability-file`
+  stops a crashed session's worker directly and marks the session stale
+  immediately so the next `open` reclaims — no staleness wait, no kill needed.
 - `heartbeat-orphaned` — the worker provably beats on, but its recorded
   owner anchor (the harness session or runner it was spawned to represent)
   is provably dead: an orphaned loop, not a live owner. **Not a standdown**
@@ -77,6 +79,30 @@ solve autonomously.
   next beat; anchored workers also self-stop (`owner-gone`) within two
   beats of the anchor dying. `validation_session.heartbeat_worker_pid`
   names the loop process.
+- `heartbeat-idle` — the worker still beats, but no real orchestrator
+  transition (`open`, `checkpoint`, `begin-fixer`, `complete-fixer`, or
+  explicit `heartbeat-beat`) occurred within the idle ceiling (default
+  60 minutes, `GROUNDWORK_VALIDATION_IDLE_MS`). Autonomous loop ticks do not
+  extend orchestrator activity, so the session is stale (and the worker
+  self-stops with `idle-timeout` on its next beat). **Not a standdown** —
+  `live_owner` stays `none` and classification proceeds; reclaiming mints a
+  successor epoch and revokes the leaked worker.
+- `heartbeat-shared-daemon` — a running worker anchored via ancestry to a
+  shared multi-session host daemon (such as a persistent GUI/IDE workspace
+  worker process hosting multiple chats, or an ancestor PID proven shared by
+  distinct harness session IDs). Because the host daemon outlives individual
+  chats, a live anchor PID does **not** prove the owning session is still
+  active. **Soft standdown**: by default the gate classifies `conflict` and
+  asks before taking over; `--take-over` resolves it and emits a
+  `stop-validation-heartbeat` action (`task-resume.js stop-heartbeat --run-dir <dir> --capability-file <file>`)
+  to run immediately before resuming validation so `open` reclaims cleanly.
+  (If no capability file remains on disk, `--take-over` stays `conflict`
+  with kill instructions.)
+- `heartbeat-same-session` — a running ancestry-anchored worker whose
+  recorded harness session ID matches the calling session: a leaked loop
+  from an earlier interrupted turn of this same chat. **Soft standdown**:
+  asks by default; `--take-over` resolves it and emits
+  `stop-validation-heartbeat` before resuming.
 - `heartbeat-unverifiable` — a fresh heartbeat whose worker identity cannot
   be probed (record absent, malformed, or a foreign host). A **soft
   standdown**: by default the gate classifies `conflict` and the run asks
@@ -89,21 +115,27 @@ solve autonomously.
   Soft standdown: ask by default; `--take-over` proceeds.
 - `none` — no live owner; proceed.
 
-A heartbeat whose worker probes as **dead** (stale process identity), or
-whose worker beats on while its owner anchor is provably dead (orphaned
-loop), is reported as no owner at all — a killed session stops blocking
-the moment its worker is provably gone, no override needed.
+A heartbeat that was explicitly stopped (`heartbeat.stopped`), whose worker
+probes as **dead** (stale process identity), whose owner anchor is provably
+dead (`heartbeat-orphaned`), or whose orchestrator activity exceeded the
+idle ceiling (`heartbeat-idle`) is reported as no owner at all — no override
+needed.
 
 ## Take-over override
 
 `--take-over` (on the executing skill, or directly on `check`) resolves
-every **soft** standdown without asking: `heartbeat-unverifiable` and
-`recent-checkpoint` proceed, with the override recorded in `evidence` and
-`takeover: true` echoed in the result. The hard case
-(`heartbeat-worker-alive`) still refuses — a live process holds the work,
-and racing it risks two writers on one worktree. `--take-over` never
-bypasses a `conflict` that is not about ownership (plan-mismatch under an
-implementation, or branch/worktree disagreement): those are data
+every **soft** standdown without asking: `heartbeat-shared-daemon`,
+`heartbeat-same-session`, `heartbeat-unverifiable`, and `recent-checkpoint`
+proceed, with the override recorded in `evidence` and `takeover: true`
+echoed in the result. When overriding `heartbeat-shared-daemon` or
+`heartbeat-same-session`, `actions` begins with a
+`stop-validation-heartbeat` entry (`stop-heartbeat --run-dir … --capability-file …`) —
+run that verbatim via `task-resume.js` before invoking `validate` so the
+prior worker stops and `open` reclaims immediately. The hard case
+(`heartbeat-worker-alive` — an actively progressing exclusive process) still
+refuses, because racing it risks two writers on one worktree. `--take-over`
+never bypasses a `conflict` that is not about ownership (plan-mismatch under
+an implementation, or branch/worktree disagreement): those are data
 ambiguities, and only a user decision resolves them.
 
 ## Recording contract (interactive runs)
