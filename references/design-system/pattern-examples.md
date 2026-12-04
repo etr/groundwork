@@ -50,6 +50,249 @@ Reference implementations for common interaction patterns.
 - Labels always visible
 - No nested navigation
 
+### Static Top Bar
+
+The default web navigation shape: logo left, 4–6 flat links, one CTA right, pinned or scrolling with the page. Everything the site offers at top level is visible without interaction — the bar is the sitemap.
+
+```
+┌──────────────────────────────────────────────────┐
+│ ◆ Logo    Product  Pricing  Docs  About   [Sign up] │
+└──────────────────────────────────────────────────┘
+```
+
+**Behavior:**
+- One visible row, no disclosure widgets — if links don't fit at 1280px, the set is too large for this pattern, not the type size
+- CTA count: one primary action; a secondary "Sign in" text link is the ceiling
+- Sticky on scroll only when the page is long enough to need escape hatch access (marketing pages: usually no; app shells: usually yes)
+- Mobile: collapses to a hamburger + drawer or full-screen menu — never a horizontally scrolling link strip
+
+**When to avoid:** content hierarchies deeper than one level. Flat visibility is the entire value; once items need submenus, this silently degrades into dropdown navigation with extra chrome.
+
+### Dropdown Navigation
+
+Top-level items reveal a small submenu on hover or click — for sites whose structure is two levels deep but whose top level must stay scannable. The workhorse family of content-rich marketing sites; more common on the modern web than any other form.
+
+```
+┌──────────────────────────────────────┐
+│ ◆ Logo   Product ▾   Solutions ▾  [CTA] │
+└──────────────────────────────────────┘
+                ▼
+        ┌─────────────────┐
+        │ Feature A       │
+        │ Feature B       │
+        │ Feature C       │
+        └─────────────────┘
+```
+
+**Behavior:**
+- Open on click (hover as an accelerator, never the only path — touch devices have no hover)
+- Submenu closes on Esc, on outside click, and on focus leaving the group
+- Trigger carries `aria-expanded`, submenu is labeled by its trigger; arrow keys move between items
+- 5–9 submenu items is the ceiling — beyond that the structure wants a mega menu, not a longer list
+- Mobile: drawers, not dropdowns — hierarchy flattens into expandable sections
+
+**Common failure mode:** hover-only menus that flunk keyboard and touch; three-column dropdowns that are mega menus wearing a smaller costume.
+
+### Mega Menu
+
+A full-width disclosure panel for sites with many top-level groups and two-plus levels of depth — large commerce, enterprise products, docs-adjacent marketing. Groups links into labeled columns so the whole surface is scannable in one glance.
+
+```
+┌──────────────────────────────────────────────────┐
+│ ◆ Logo    Products ▾   Solutions   Pricing  [CTA]   │
+└──────────────────────────────────────────────────┘
+   ▼ full-width panel
+┌──────────────────────────────────────────────────┐
+│ DEVELOPERS          RESOURCES          COMPANY    │
+│  Documentation      Blog               About      │
+│  API reference      Changelog          Careers    │
+│  SDKs               Guides             Contact    │
+│  Status             Support                       │
+└──────────────────────────────────────────────────┘
+```
+
+**Behavior:**
+- Earned by structure, not chosen for style: multiple top-level groups, each with 4+ children. A mega menu over three shallow links is decoration
+- Columns group by the visitor's goal, not the org chart — labels are nouns the audience uses
+- Keyboard: trigger opens with Enter, panel traps focus while open, Esc closes and returns focus to the trigger; panel is `aria-expanded`-linked to its trigger
+- Optional: one featured/promoted cell per column, visually distinct — never a disguised ad row
+- Mobile: replaced entirely by nested drawer sections
+
+**When to avoid:** fewer than ~12 total links, or any site where a static bar with 5 links would do. It reads as enterprise cosplay at small scale.
+
+### Full-Screen Overlay Menu
+
+The navigation takes over the whole viewport as a composed page — oversized type, generous spacing, often the brand's most expressive surface. Belongs to content-light, identity-forward sites: studios, portfolios, campaigns, product launches.
+
+```
+┌──────────────────────────────────────┐
+│ ◆ Logo                          [✕]  │
+│                                      │
+│        Work                          │
+│        Studio                        │
+│        Journal                       │
+│        Contact                       │
+│                                      │
+│        hello@studio.com              │
+└──────────────────────────────────────┘
+```
+
+**Behavior:**
+- The overlay is a designed moment — typography-first, brand voice, occasionally an image — not a modal with a menu in it
+- Focus moves into the overlay on open; background is `inert`/`aria-hidden`; Esc and the close affordance both return focus to the trigger
+- Under `prefers-reduced-motion`: crossfade instead of any slide/scale choreography
+- Link count stays single-digit — the format has no room for hierarchy; deep structures need drawers or mega menus
+- On mobile this *is* the standard menu pattern; on desktop it is a deliberate identity statement
+
+**When to avoid:** anything where users navigate repeatedly in a session (tools, dashboards, docs) — the takeover that delights on first visit taxes on the tenth.
+
+### Announcement Bar
+
+A thin, dismissible bar *above* the navigation carrying one time-bound message: a launch, a deadline, an event. It is not navigation and never replaces it.
+
+```
+┌──────────────────────────────────────────────────┐
+│ ▸ Conference CFP closes Friday — submit now   [✕] │
+├──────────────────────────────────────────────────┤
+│ ◆ Logo    Product   Pricing   Docs        [CTA]   │
+└──────────────────────────────────────────────────┘
+```
+
+**Rules:**
+- One message, one link, one line — the bar height should not grow to fit the copy
+- Dismissible, and the dismissal persists for the session
+- Never more than one at a time; stacked announcement bars are a trust signal of chaos
+- Sticky/scroll behavior matches the nav below it (if the nav is sticky, the bar scrolls away — the nav outranks the message)
+- When the message expires, the bar goes — dead announcements are worse than none
+
+### Search-Led Navigation
+
+The search box moves into the primary nav position because the catalog is too large to label — docs sites, help centers, marketplaces, anything with hundreds of destinations. Browsing is secondary; querying is primary.
+
+```
+┌──────────────────────────────────────────────────┐
+│ ◆ Logo   [ 🔍  Search docs…            ]   [CTA]  │
+└──────────────────────────────────────────────────┘
+```
+
+**Behavior:**
+- Search is the first tab stop and opens results inline (dropdown panel) — never navigates away to a results page for what it can answer in place
+- Results are grouped and keyboard-navigable (arrow keys, Enter, Esc); recent/popular queries seed the empty state
+- A small set of top-level links survives alongside it — search replaces *labeling depth*, not wayfinding entirely
+- Trigger the same surface from `/` or `⌘K` where the page is keyboard-first
+
+**When to avoid:** sites with fewer than ~50 destinations, where labeled links teach the structure and search merely hides it.
+
+### Breadcrumbs
+
+A location indicator — `Home / Library / Article` — that shows where the current page sits in the hierarchy. It complements primary navigation; it never substitutes for it.
+
+```
+┌──────────────────────────────────────────────────┐
+│  Docs / Guides / Getting started / Installation  │
+└──────────────────────────────────────────────────┘
+```
+
+**Rules:**
+- Only when the hierarchy is three or more levels deep — breadcrumbs for two-level sites state the obvious
+- Current page is `aria-current="page"` and not a link; ancestors are
+- Truncate the middle with an ellipsis affordance when the trail exceeds one line, never the current page's name
+- Sits at the top of the content column, visually subordinate to the page title
+- Ordered lists (`<ol>`) with nav landmark — the semantics are the pattern
+
+## Footer Strategies
+
+The footer is the page's second navigation surface and its exit ramp. The same product may deserve radically different footers at different scales — the failure is not choosing one, but letting a template choose (see the design-slop checklist's 4-column default).
+
+### Minimal Legal Line
+
+One line, small type: copyright, privacy, terms, maybe a social icon row. The footer as a period at the end of the sentence.
+
+```
+┌──────────────────────────────────────────────────┐
+│ © 2026 Studio Name · Privacy · Terms    [gh] [x] │
+└──────────────────────────────────────────────────┘
+```
+
+**When it fits:** product-led sites, apps, single-page marketing sites — anything where the page above already offers every destination that matters. Adding columns to this is padding, not completeness.
+
+### Sitemap Grid
+
+Multi-column link groups for sites with real destination depth: docs, careers, blog, legal, several products. The legitimate form of the pattern the slop checklist flags — earned when the links are real and grouped by visitor goal.
+
+```
+┌──────────────────────────────────────────────────┐
+│ PRODUCT            COMPANY         RESOURCES     │
+│  Features           About           Blog          │
+│  Pricing            Careers         Docs          │
+│  Integrations       Contact         Status        │
+├──────────────────────────────────────────────────┤
+│ ◆ Logo        © 2026 · Privacy · Terms   [social] │
+└──────────────────────────────────────────────────┘
+```
+
+**Rules:**
+- Every link resolves — a sitemap grid of ghost links is the exact fabrication the slop checklist treats as critical
+- Columns group by user goal, not org chart; 2–4 groups beats 4–5
+- One visual bottom line (logo + legal + social) closes the grid — the grid is never the last thing on the page
+- Product surfaces (dashboards, tools) don't get this footer; it belongs to marketing/docs sites
+
+**When to avoid:** fewer than ~12 real destinations. The grid's mass is a promise that there's substance behind each column.
+
+### Typographic Bookend
+
+The footer as a brand statement: oversized wordmark or closing line, a handful of links, generous whitespace. The page's final impression is typographic, not navigational.
+
+```
+┌──────────────────────────────────────────────────┐
+│                                                  │
+│   Let's build something                          │
+│   worth finishing.                               │
+│                                                  │
+│   Work · Studio · Contact         [social icons] │
+│   © 2026                                         │
+└──────────────────────────────────────────────────┘
+```
+
+**When it fits:** studios, agencies, campaigns, launches — identity-forward sites where a sitemap grid would read as a template. A closing line carries voice; a link farm doesn't.
+
+### Newsletter-Led
+
+The email capture becomes the footer's primary content, with navigation demoted to a single line below. For products whose retention loop genuinely runs through email.
+
+```
+┌──────────────────────────────────────────────────┐
+│   Ship notes, monthly. No growth hacks.          │
+│   [ you@domain.com            ]  [ Subscribe ]   │
+├──────────────────────────────────────────────────┤
+│ Product · Pricing · Docs · About · © 2026        │
+└──────────────────────────────────────────────────┘
+```
+
+**Rules:**
+- The promise is specific (what, how often, no what-else) — "Subscribe to our newsletter" is a dead form
+- One field (email), visible privacy note, honest success and error states — the form follows the same standards as any other form
+- Never the *only* footer content: the one-line nav keeps the page's exits intact
+- It must be a real loop — a newsletter that shipped twice in two years shouldn't lead the footer
+
+### Omitted Footer (Product Surfaces)
+
+App shells, dashboards, and tools often need no footer at all — a thin utility line (version, status link, docs, account) pinned below the content is the honest equivalent. A marketing footer inside a product surface is a template leak, not thoroughness.
+
+```
+┌──────────────────────────────────────────────────┐
+│                  ...app content...               │
+├──────────────────────────────────────────────────┤
+│ v2.4.1 · Status · Docs · Sign out                │
+└──────────────────────────────────────────────────┘
+```
+
+**Rules:**
+- Utility line carries what an operator might need mid-task: version, environment, status, help — not "Careers"
+- If it scrolls with content (not pinned), it's still one line — never a block
+- The test: every item should be plausible to click while doing the product's job
+
+
 ## Loading State Patterns
 
 ### Skeleton Screen

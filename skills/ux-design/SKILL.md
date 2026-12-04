@@ -347,7 +347,7 @@ Present functional pattern recommendations for immediate approval, plus 2-3 name
 > "Based on your architecture, product needs, and our **[tonal direction]** direction, here's the UX pattern system:
 >
 > **Navigation: [Pattern] — [why]**
-> [Specific recommendation tied to feature count and product type. For web, state which views carry their state in the URL — filters, tabs, pagination, open panels — per the web-interface checklist's *State in the URL*; record it as part of the UXD decision.]
+> [Specific recommendation tied to feature count and product type. Pick from the nav base types in `pattern-examples.md` → Navigation Patterns (static bar, dropdown, mega menu, full-screen overlay, announcement bar, search-led, breadcrumbs) — or sidebar/bottom-tab for app shells — plus the layout guide's §3 Navigation Innovation for expressive behavior on top of the base type. For web, state which views carry their state in the URL — filters, tabs, pagination, open panels — per the web-interface checklist's *State in the URL*; record it as part of the UXD decision.]
 >
 > **Loading: [Pattern] — [why]**
 > [Specific recommendation tied to API characteristics.]
@@ -366,6 +366,9 @@ Present functional pattern recommendations for immediate approval, plus 2-3 name
 > **Responsive: [Pattern] — [why]**
 > [Specific recommendation tied to primary device context.]
 > Mobile-first (`min-width` queries). Content-driven breakpoints — let content determine where to break, not device sizes. Detect input method (`pointer: fine/coarse`, `hover: hover/none`) rather than inferring from screen width. Account for safe areas on modern devices (`env(safe-area-inset-*)`).
+>
+> **Footer: [Strategy] — [why]**
+> [For web marketing/docs surfaces, pick from `pattern-examples.md` → Footer Strategies (minimal legal line, sitemap grid, typographic bookend, newsletter-led) — or the omitted utility line for product surfaces. State why the links (or their absence) are real for this product. tui/mobile: skip — their screen architecture owns the equivalent.]
 >
 > ---
 >
@@ -629,7 +632,7 @@ Each decision follows a lightweight format:
 - `${CLAUDE_PLUGIN_ROOT}/references/design-system/color-and-contrast-guide.md` - OKLCH, tinted neutrals, dark mode strategy, dangerous color combinations
 - `${CLAUDE_PLUGIN_ROOT}/references/design-system/typography-examples.md` - Example type systems and font pairings
 - `${CLAUDE_PLUGIN_ROOT}/references/design-system/typography-guide.md` - Vertical rhythm, fluid type, font loading, OpenType features
-- `${CLAUDE_PLUGIN_ROOT}/references/design-system/pattern-examples.md` - Example UX patterns
+- `${CLAUDE_PLUGIN_ROOT}/references/design-system/pattern-examples.md` - Example UX patterns: nav base types (static bar, dropdown, mega menu, full-screen overlay, announcement, search-led, breadcrumbs), footer strategies, loading/error/empty/form/responsive patterns, product-shape archetypes
 - `${CLAUDE_PLUGIN_ROOT}/references/design-system/interaction-design-guide.md` - Eight states, focus management, touch targets, native elements
 - `${CLAUDE_PLUGIN_ROOT}/references/design-system/motion-design-guide.md` - Timing rules, easing, perceived performance, reduced motion
 - `${CLAUDE_PLUGIN_ROOT}/references/design-system/spatial-design-guide.md` - 4pt grid, semantic tokens, container queries, optical adjustments
