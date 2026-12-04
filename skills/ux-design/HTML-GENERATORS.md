@@ -6,6 +6,7 @@ Build specs for the six HTML artifacts the ux-design skill produces. Each step i
 
 - **Data-driven, one render function.** Styling lives in CSS custom properties. Content lives in one JS config object, or an array with one entry per option. A single render function builds each column or screen from that data. No hand-written per-option markup.
 - **Self-contained.** CSS and JS inline. The only external dependency allowed is Google Fonts through `<link>` tags. Responsive layout. `prefers-reduced-motion` respected.
+- **Machine-checked before presenting.** Each artifact must pass the plugin's artifact gate before the user is pointed at it: self-containment (Google Fonts links only), same-block contrast pairs computed with the contrast checker (nothing eyeballed), explicit transition properties, and reduced-motion coverage. Its copy-tell lint runs too; hits are signal, not verdict — `design-slop.md`'s *What NOT to flag* still applies. The `ux-design` skill instructions carry the invocation commands.
 - **Real placeholder content** from the product's domain — never lorem ipsum.
 - **An implementation reference where the skill says so.** Token names and values are visible in the file, not only visual impressions. For tui and mobile, the mocks take the form the modality guide's *Comparison & Preview Artifacts* section specifies (terminal-frame or phone-frame, annotated with token values and dimensions).
 

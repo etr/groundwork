@@ -2,7 +2,7 @@
 name: ux-design
 description: Create design system with foundations, brand identity, and UX patterns for web, TUI, or mobile app surfaces.
 argument-hint: "[product-name]"
-allowed-tools: ["Read", "Edit", "Write", "Glob", "Grep", "Task", "Skill"]
+allowed-tools: ["Read", "Edit", "Write", "Bash", "Glob", "Grep", "Task", "Skill"]
 disable-model-invocation: true
 ---
 
@@ -13,6 +13,10 @@ Establishes a complete design system through guided collaboration: foundations, 
 **Accessibility standard:** Design to the bar your patterns will be reviewed against. Treat `${CLAUDE_PLUGIN_ROOT}/references/checklists/accessibility.md` as the WCAG 2.1 AA standard your color choices, components, focus behavior, and patterns must meet — the same checklist `design-consistency-checker` enforces.
 
 **Anti-slop standard:** Real content or clearly-labeled placeholders, working controls, and no unreasoned default shapes. Treat `${CLAUDE_PLUGIN_ROOT}/references/checklists/design-slop.md` as the catalog of fabricated-content and default-shape patterns the design system must steer implementations away from — the same checklist `design-consistency-checker` reviews against.
+
+**Web-interface standard:** Design web surfaces to the interaction-craft bar your patterns will be reviewed against. Treat `${CLAUDE_PLUGIN_ROOT}/references/checklists/web-interface.md` as the ruleset for state-in-URL, unsaved-work protection, touch and scroll behavior, images, runtime and locale safety, content handling, and copy micro-detail — the same checklist `design-consistency-checker` reviews against. Its **[generalizable]** rules apply to every modality; the web-only rules are skipped when the resolved modality (Step 0b) is `tui` or `mobile`.
+
+**Generation gate:** every HTML artifact is machine-checked before the user is pointed at it. After writing the file, run `node ${CLAUDE_PLUGIN_ROOT}/lib/artifact-check.js <file>` and fix every error (it verifies self-containment, same-block contrast pairs via `lib/contrast-check.js`, explicit transition properties, and reduced-motion coverage), then run `node ${CLAUDE_PLUGIN_ROOT}/lib/copy-lint.js <file>` and review its hits as signal, not verdict — `design-slop.md`'s *What NOT to flag* still applies. The requirements each check enforces are stated in `HTML-GENERATORS.md`.
 
 **Modality standard:** Design for the declared modality — **web** (default), **tui**, or **mobile app**. Resolve it at Step 0b and record it in the design system header. Steps 3–8 below state web defaults; the per-modality guides (`${CLAUDE_PLUGIN_ROOT}/references/design-system/tui-design-guide.md`, `${CLAUDE_PLUGIN_ROOT}/references/design-system/mobile-design-guide.md`) override them where the modality differs. The accessibility bar is the WCAG core plus the matching modality dialect in the accessibility checklist.
 
@@ -343,7 +347,7 @@ Present functional pattern recommendations for immediate approval, plus 2-3 name
 > "Based on your architecture, product needs, and our **[tonal direction]** direction, here's the UX pattern system:
 >
 > **Navigation: [Pattern] — [why]**
-> [Specific recommendation tied to feature count and product type.]
+> [Specific recommendation tied to feature count and product type. For web, state which views carry their state in the URL — filters, tabs, pagination, open panels — per the web-interface checklist's *State in the URL*; record it as part of the UXD decision.]
 >
 > **Loading: [Pattern] — [why]**
 > [Specific recommendation tied to API characteristics.]

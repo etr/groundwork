@@ -4,7 +4,7 @@
 
 ## What it does
 
-Establishes a design system — foundations, brand identity, and UX patterns — for a web, TUI, or mobile app surface. It leads with recommendations drawn from the PRD, and for the identity, atmosphere, and layout choices it generates an HTML comparison for you to open in a browser before you pick. The result is `specs/design_system.md` plus HTML references, built to meet the accessibility and design-slop checklists that `design-consistency-checker` enforces.
+Establishes a design system — foundations, brand identity, and UX patterns — for a web, TUI, or mobile app surface. It leads with recommendations drawn from the PRD, and for the identity, atmosphere, and layout choices it generates an HTML comparison for you to open in a browser before you pick. The result is `specs/design_system.md` plus HTML references, built to meet the accessibility, design-slop, and web-interface checklists that `design-consistency-checker` enforces. Generated HTML files pass a mechanical gate (`lib/artifact-check.js` — self-containment, computed contrast pairs, reduced-motion coverage) before you are pointed at them.
 
 ## When to reach for it
 

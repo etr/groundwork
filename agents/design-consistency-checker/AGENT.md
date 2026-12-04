@@ -1,6 +1,6 @@
 ---
 name: design-consistency-checker
-description: Verifies design system compliance - tokens, accessibility, pattern consistency, and content honesty (no fabricated data, dead controls, or default slop shapes). Use after task implementation to verify design alignment.
+description: Verifies design system compliance - tokens, accessibility, pattern consistency, content honesty (no fabricated data, dead controls, or default slop shapes), and web-interface craft (state, touch, images, hydration, locale). Use after task implementation to verify design alignment.
 maxTurns: 50
 color: magenta
 model: sonnet
@@ -167,6 +167,8 @@ Verify interaction implementations meet design quality standards beyond basic pa
 
 Check copy patterns in the codebase for design system compliance (§3.12 Writing Style). These checks require contextual judgment — flag patterns but note subjectivity.
 
+**Mechanical pre-pass:** when available, run `node ${CLAUDE_PLUGIN_ROOT}/lib/copy-lint.js <changed copy-bearing files>` — it greps the Group C copy tells (banned vocabulary, chatbot artifacts, signposting, weasel attribution) parsed live from `design-slop.md`, so the lint cannot drift from the checklist. Treat its hits as signal, not verdict: apply the checklist's *What NOT to flag* rules (quoted material, titles, code spans) before reporting, and use `--json` when you want structured hits.
+
 **Button Labels:**
 - ❌ `"OK"`, `"Submit"`, `"Yes"`, `"No"`, `"Click here"`, `"Cancel"` as standalone labels
 - ✅ `"Save changes"`, `"Delete project"`, `"Discard draft"`, `"Go back"`
@@ -207,6 +209,24 @@ Beyond the checklist's criteria, flag these concrete code patterns in changed fi
 - Type scale respected
 - Font weights as specified
 
+## 9. Web-Interface Craft
+
+Read `${CLAUDE_PLUGIN_ROOT}/references/checklists/web-interface.md` — the authoritative criteria for interaction correctness, runtime safety, content handling, locale, and copy micro-detail, and the single source the `ux-design` skill produces against. Do not restate it here.
+
+**Applicability:** apply the full checklist when the modality resolved in §0 is `web` (or undeclared — web is the default). For `tui`/`mobile`, apply only the rules the checklist tags **[generalizable]**, using the per-modality analogues in its *Modality analogues* table. Severity comes from the checklist's *How to apply* section: data loss and render-breaking runtime errors are **critical**; broken back/deep-link, layout shift, scroll hijacking, and double submission are **major**; typography micro-detail and truncation polish are **minor**.
+
+Beyond the checklist, flag these concrete code patterns in changed files:
+
+- `<img>` (or the framework image component) without intrinsic dimensions — no `width`/`height` attributes, no `aspect-ratio`
+- Below-the-fold media never lazy-loaded, or the hero/LCP image lazy-loaded (`loading="lazy"` on it) or deprioritized
+- `transition: all`, `transition-property: all`, or a bare shorthand that implies it (`transition: 200ms`)
+- Independent scrollers (modal, drawer, panel) with no `overscroll-behavior: contain`; custom drag/carousel surfaces with no `touch-action`
+- Submit/payment handlers with no in-flight guard (double submission)
+- Hand-rolled date/number/currency string assembly where the platform provides `Intl.*`; formatted strings parsed back into data
+- Locale/timezone-dependent output computed during server render (`Date.now()`, default-locale formatting) — hydration mismatch
+- Filters, tabs, pagination, or open-panel state held only in component state with no URL parameter (deep link, refresh, back all broken)
+- Navigation-away handler with no unsaved-changes guard and no autosave on a dirty form
+
 ## Input Context
 
 You will receive:
@@ -221,9 +241,10 @@ You will receive:
 3. **Check token usage** - Flag hardcoded values
 4. **Verify accessibility** - Focus states, contrast, keyboard, ARIA
 5. **Compare patterns** - Match against UXD decisions
-6. **Check content honesty and slop** - Fabricated content, dead controls, default shapes (checklist in §7)
-7. **Check brand alignment** - Colors, typography, voice
-8. **Document findings** with specific file/line references
+6. **Check web-interface craft** - Interaction correctness, runtime safety, locale, content handling (checklist in §9)
+7. **Check content honesty and slop** - Fabricated content, dead controls, default shapes (checklist in §7)
+8. **Check brand alignment** - Colors, typography, voice
+9. **Document findings** with specific file/line references
 
 ## Output Format
 
@@ -289,6 +310,16 @@ Follow **Output Modes** in `${CLAUDE_PLUGIN_ROOT}/references/validation-review-p
 | `dead-controls` | Buttons, links, dropdowns, tabs with no behavior and no visible coming-soon label |
 | `ghost-navigation` | Nav/footer links to sections or pages that do not exist |
 | `design-slop` | Default shapes and copy tells (checklist Groups B/C) — flag clusters, not isolated instances |
+| `web-state` | View state not in the URL; broken deep links, back, or refresh restoration |
+| `web-unsaved` | Unsaved-changes navigation without guard or autosave (data loss) |
+| `web-inputs` | Wrong input `type`/`inputmode`; unguarded double submission |
+| `web-scroll` | `touch-action` / `overscroll-behavior` violations — scroll hijacking or chaining |
+| `web-images` | Missing intrinsic dimensions (CLS); wrong lazy/priority loading |
+| `web-runtime` | Hydration mismatches; browser APIs during server render; non-deterministic render output |
+| `web-locale` | Hand-rolled `Intl.*` formatting; parsed-back display strings; hard-coded locale assumptions |
+| `web-content` | Truncation without a strategy; unbreakable strings breaking layout |
+| `css-hygiene` | `transition: all` and shorthand-implied `all` |
+| `typography-micro` | Straight quotes/periods-ellipsis in copy; missing nbsp binding; missing tabular figures |
 | `brand-color` | Color palette violations |
 | `brand-typography` | Type system violations |
 
@@ -302,6 +333,8 @@ Follow **Output Modes** in `${CLAUDE_PLUGIN_ROOT}/references/validation-review-p
   - Animating layout properties (`width`, `height`, `top`, `left`) in frequently-triggered animations
   - Missing `<label>` elements on form inputs
   - Fabricated content presented as real: invented statistics, people, testimonials, or compliance claims (slop checklist Group A)
+  - Unguarded navigation away from unsaved user input (web-unsaved; data loss)
+  - Render-breaking runtime error: hydration/locale crash from non-deterministic or browser-API-during-render output (web-runtime)
 
 - **major**: Design inconsistency that affects user experience
   - Hardcoded values instead of tokens
@@ -314,6 +347,9 @@ Follow **Output Modes** in `${CLAUDE_PLUGIN_ROOT}/references/validation-review-p
   - Nested card components
   - Arbitrary z-index values outside design system scale
   - Clustered default shapes or a template layout defining the page's composition (slop checklist Group B)
+  - Broken back/deep-link or view state lost on refresh (web-state)
+  - Layout shift from unsized images (web-images); scroll hijacking or scroll chaining (web-scroll); double submission (web-inputs)
+  - Hand-rolled `Intl.*` formatting or locale/timezone-dependent server render (web-locale)
 
 - **minor**: Style preference, not blocking
   - Slightly different spacing that still works
@@ -324,6 +360,7 @@ Follow **Output Modes** in `${CLAUDE_PLUGIN_ROOT}/references/validation-review-p
   - Exit animation duration exceeding entrance duration
   - Redundant heading/intro copy patterns
   - Isolated default-shape or copy-tell instances without a cluster (slop checklist Groups B/C)
+  - Typography micro-detail misses (straight quotes, period ellipses, missing nbsp binding, missing tabular figures) — web-interface checklist *Typography Micro-Detail*
 
 ## Verdict Rules
 
@@ -342,7 +379,7 @@ Follow **Output Modes** in `${CLAUDE_PLUGIN_ROOT}/references/validation-review-p
 
 **When design_system.md is missing:**
 - Cannot enforce specific tokens/patterns
-- Fall back to general accessibility checks plus the **full design-slop checklist** (§7) — it is direction-independent by design
+- Fall back to general accessibility checks, the **full design-slop checklist** (§7) — it is direction-independent by design — and the **web-interface checklist** (§9) for web modality (its craft rules don't depend on a design system)
 - Undeclared modality → Web Dialect applies (the checklist's default)
 - Note in summary: "Design system not found - limited review"
 

@@ -899,6 +899,7 @@ $inlined_deps"
         local needs_worktree_identity=false
         local needs_task_resume=false
         local needs_batch_runner=false
+        local needs_design_lint_scripts=false
         if [[ "$target" == "codex" && ( "$raw_body" == *'{{effort_level}}'* || "$skill_name" == "validate" ) ]]; then
             needs_runtime_context=true
             new_body="$(portable_runtime_context_preamble)
@@ -947,6 +948,16 @@ $new_body"
             needs_task_resume=true
             new_body=$(printf '%s' "$new_body" | sed \
                 's|node the plugin directory/lib/task-resume.js|node <skill-directory>/scripts/task-resume.js|g')
+        fi
+        # Content-gated: the ux-design generation gate (HTML-GENERATORS.md)
+        # runs the artifact checker and copy linter before an artifact is
+        # presented. artifact-check.js requires contrast-check.js, so all
+        # three ship together.
+        if [[ "$new_body" == *"node the plugin directory/lib/artifact-check.js"* || "$new_body" == *"node the plugin directory/lib/copy-lint.js"* ]]; then
+            needs_design_lint_scripts=true
+            new_body=$(printf '%s' "$new_body" | sed \
+                -e 's|node the plugin directory/lib/artifact-check.js|node <skill-directory>/scripts/artifact-check.js|g' \
+                -e 's|node the plugin directory/lib/copy-lint.js|node <skill-directory>/scripts/copy-lint.js|g')
         fi
         if [[ "$raw_body" == *'{{project_name}}'* || "$raw_body" == *'{{project_root}}'* || "$raw_body" == *'{{specs_dir}}'* || "$raw_body" == *'{{plans_dir}}'* || "$raw_body" == *'{{debug_dir}}'* || "$raw_body" == *'{{research_dir}}'* ]]; then
             needs_project_runtime=true
@@ -1019,6 +1030,19 @@ $new_body"
                 write_file "$identity_dir/atomic-write.js" "$(<"$SOURCE_DIR/lib/atomic-write.js")" "worktree identity helper"
             fi
         fi
+        if [[ "$needs_design_lint_scripts" == true ]]; then
+            local lint_dir
+            lint_dir="$(dirname "$dest")/scripts"
+            if [[ "$target" == "codex" ]]; then
+                write_codex_agent "$lint_dir/artifact-check.js" "$(<"$SOURCE_DIR/lib/artifact-check.js")" "HTML artifact gate" "$dest_base"
+                write_codex_agent "$lint_dir/copy-lint.js" "$(<"$SOURCE_DIR/lib/copy-lint.js")" "copy-tell linter" "$dest_base"
+                write_codex_agent "$lint_dir/contrast-check.js" "$(<"$SOURCE_DIR/lib/contrast-check.js")" "WCAG contrast checker" "$dest_base"
+            else
+                write_file "$lint_dir/artifact-check.js" "$(<"$SOURCE_DIR/lib/artifact-check.js")" "HTML artifact gate"
+                write_file "$lint_dir/copy-lint.js" "$(<"$SOURCE_DIR/lib/copy-lint.js")" "copy-tell linter"
+                write_file "$lint_dir/contrast-check.js" "$(<"$SOURCE_DIR/lib/contrast-check.js")" "WCAG contrast checker"
+            fi
+        fi
         ((SKILL_COUNT++)) || true
     done
 }
@@ -1088,7 +1112,8 @@ install_agents_for_target() {
         new_body=$(transform_model_override "agent" "$agent_name" "$target" "$new_body")
 
         if [[ "$agent_name" == "design-consistency-checker" ]]; then
-            # The contrast-checker command must resolve on every target.
+            # The contrast-checker and copy-linter commands must resolve on
+            # every target.
             if [[ "$target" == "zcode-plugin" ]]; then
                 # Native plugin agents are single .md files (references ship as
                 # inlined appendices), so a script cannot travel alongside one.
@@ -1097,6 +1122,10 @@ install_agents_for_target() {
                     's|When available, run the plugin.s contrast checker: .node the plugin directory/lib/contrast-check.js <foreground> <background>. for each text/background pairing in changed code.|Compute the WCAG contrast ratio for each text/background pairing in changed code.|')
                 new_body=$(printf '%s' "$new_body" | sed \
                     's|When the script is not available in this harness, compute the WCAG formula|Compute it with the WCAG formula|')
+                # Same for the copy-lint pre-pass: point at the inlined
+                # design-slop appendix instead of a script path.
+                new_body=$(printf '%s' "$new_body" | sed \
+                    's|\*\*Mechanical pre-pass:\*\* when available, run `node the plugin directory/lib/copy-lint.js <changed copy-bearing files>` — it greps the Group C copy tells (banned vocabulary, chatbot artifacts, signposting, weasel attribution) parsed live from `design-slop.md`, so the lint cannot drift from the checklist. Treat its hits as signal, not verdict: apply the checklist.s \*What NOT to flag\* rules (quoted material, titles, code spans) before reporting, and use `--json` when you want structured hits.|**Mechanical pre-pass:** when the harness has a copy-tell linter, grep the changed copy-bearing files for the Group C copy tells (banned vocabulary, chatbot artifacts, signposting, weasel attribution) cataloged in the design-slop appendix below. Treat hits as signal, not verdict: apply the appendix'"'"'s *What NOT to flag* rules (quoted material, titles, code spans) before reporting.|')
             else
                 # Same scripts/ convention as exported skills: rewrite the
                 # command to the shipped copy (copied after the case below).
@@ -1104,6 +1133,8 @@ install_agents_for_target() {
                 [[ "$target" == "pi" || "$target" == "zcode" ]] && dir_token="<skill-directory>"
                 new_body=$(printf '%s' "$new_body" | sed \
                     "s|node the plugin directory/lib/contrast-check.js|node ${dir_token}/scripts/contrast-check.js|g")
+                new_body=$(printf '%s' "$new_body" | sed \
+                    "s|node the plugin directory/lib/copy-lint.js|node ${dir_token}/scripts/copy-lint.js|g")
             fi
         fi
 
@@ -1197,15 +1228,21 @@ $new_body" "agent"
         esac
 
         if [[ "$agent_name" == "design-consistency-checker" && "$target" != "zcode-plugin" ]]; then
-            # Ship the contrast checker the rewritten command points at
-            # (per-skill dir for pi/zcode, shared agents root otherwise).
+            # Ship the rewritten commands' scripts (per-skill dir for pi/zcode,
+            # shared agents root otherwise). copy-lint.js parses its rule list
+            # from the design-slop checklist when it can resolve it and falls
+            # back to a built-in list otherwise.
             local contrast_dir="$portable_dir/scripts"
             if [[ "$target" == "codex" ]]; then
                 write_codex_agent "$contrast_dir/contrast-check.js" \
                     "$(<"$SOURCE_DIR/lib/contrast-check.js")" "WCAG contrast checker" "$dest_base"
+                write_codex_agent "$contrast_dir/copy-lint.js" \
+                    "$(<"$SOURCE_DIR/lib/copy-lint.js")" "copy-tell linter" "$dest_base"
             else
                 write_file "$contrast_dir/contrast-check.js" \
                     "$(<"$SOURCE_DIR/lib/contrast-check.js")" "WCAG contrast checker"
+                write_file "$contrast_dir/copy-lint.js" \
+                    "$(<"$SOURCE_DIR/lib/copy-lint.js")" "copy-tell linter"
             fi
         fi
 
